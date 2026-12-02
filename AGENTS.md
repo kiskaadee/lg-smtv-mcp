@@ -14,7 +14,12 @@ The working tree represents the user's active work.
 3. **Never Overwrite Blindly:** Use available file-reading tools. Preserve user comments, links, and conventions. Prefer surgical edits over wholesale overwrites.
 4. **No Destructive Git Commands:** Never run `reset --hard`, `clean -fd`, `restore`, `checkout`, `stash`, `rebase`, or `amend` without explicit permission.
 5. **Incremental Retrospective Commits:** Commit each coherent, verified micro-step on a working branch rather than accumulating an entire feature into one large commit. Commits on `main` are allowed for documentation changes (not affecting functionality or architecture). Multi-file commits must include structured `-` bullets explaining *what* changed and *why* per area so the Git history tells a retrospective of the design decisions.
-6. **Live Planning & Task Synchronization:** Authoritative tracker is `kiskaadee/lg-smtv-mcp` on `gitea.roadtotech.me` (Project Board ID `6`: `Project Pipeline`, columns `Backlog: 25`, `Ready: 28`, `Work in Progress: 26`, `Review: 29`, `Completed: 27`), synchronized against `ROADMAP.md` and `docs/designs/lg-smtv-mcp.md`. Keep Gitea issues, milestones, and board cards aligned with code reality as slices complete; re-run `gitea-plan` on scope shifts or when reaching a milestone Readiness Gate.
+6. **Live Planning & Task Synchronization:** Authoritative tracker is `kiskaadee/lg-smtv-mcp` on GitHub (`project_number: 4`), synchronized against `ROADMAP.md` and `docs/designs/lg-smtv-mcp.md`. Keep GitHub issues, milestones, and board cards aligned with code reality as slices complete; re-run `projects` on scope shifts or when reaching a milestone Readiness Gate.
+
+   ```yaml
+   # Planning Contract (owned by projects)
+   project_number: 4
+   ```
 7. **Final Diff Verification:** Before completing work, run `git status` and `git diff` to verify that no unrelated user changes were modified or discarded. Distinguish user changes from agent changes in completion reports.
 
 ---
@@ -54,5 +59,5 @@ Every task and commit must pass automated verification inside `nix develop`:
 2. **TDD Red-Phase Commits (`@pytest.mark.xfail`):** When committing Red-phase tests before the feature implementation exists, provide typed symbol stubs (`raise NotImplementedError`) so `pyright` passes, and decorate unimplemented tests with `@pytest.mark.xfail(strict=True, reason="Red phase: ...")` so `pytest` and `.githooks/pre-commit` exit `0` while still failing if a Red test passes tautologically. Remove `xfail` in the Green-phase commit.
 3. **Behavior-Driven Test Naming:** Name all test functions using the consistent `test_<unit>_<behavior>` convention (e.g., `test_load_config_rejects_invalid_env_values_with_config_error` rather than broad names like `test_load_config_defaults`) so `pytest -v` output reads as a clear specification of expected behavior.
 4. **Python 3.14 & Strict Typing:** Target Python `>=3.14` (PEP 649 lazy annotations are native—never add `from __future__ import annotations`, enforced by Ruff `TID251`). All code in `src/` and `tests/` must pass `pyright` in `strict` mode without untyped parameters or implicit `Any`.
-5. **Server-Side Gitea Actions CI (`.gitea/workflows/ci.yaml`):** Runs `nix flake check` on every push and pull request targeting `main`, executing `ruff check .`, `ruff format --check .`, `pyright`, `pytestCheckHook`, and `buildPythonApplication` inside the isolated Nix sandbox. Verify `nix flake check` locally before opening or updating a pull request.
+5. **Server-Side GitHub Actions CI (`.github/workflows/ci.yaml`):** Runs `nix flake check` on every push and pull request targeting `main`, executing `ruff check .`, `ruff format --check .`, `pyright`, `pytestCheckHook`, and `buildPythonApplication` inside the isolated Nix sandbox. Verify `nix flake check` locally before opening or updating a pull request.
 6. **Completion Reporting:** Report: (1) What changed, (2) Files modified/created, (3) Verification performed, (4) Unverified areas/risks.
