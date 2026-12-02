@@ -58,7 +58,7 @@ The codebase centers on [`tv_core`](src/lg_smtv_mcp/tv_core/), which owns the TV
 
 ## Current Capabilities & Roadmap
 
-Implementation is tracked on the [Project Pipeline](https://gitea.roadtotech.me/kiskaadee/lg-smtv-mcp/projects/6):
+Implementation is tracked on the [Project Pipeline](https://github.com/users/kiskaadee/projects/4):
 
 | Milestone | Scope | Status |
 | :--- | :--- | :--- |
@@ -101,7 +101,7 @@ Compatibility with other LG webOS models and firmware versions has not yet been 
 Clone the repository and enter the Nix devShell ([`flake.nix`](flake.nix)):
 
 ```bash
-git clone https://gitea.roadtotech.me/kiskaadee/lg-smtv-mcp.git
+git clone https://github.com/kiskaadee/lg-smtv-mcp.git
 cd lg-smtv-mcp
 nix develop
 ```
@@ -286,7 +286,7 @@ pyright
 pytest
 ```
 
-Or run the full clean-room Nix sandbox verification (matching Gitea Actions CI in [`.gitea/workflows/ci.yaml`](.gitea/workflows/ci.yaml)):
+Or run the full clean-room Nix sandbox verification (matching GitHub Actions CI in [`.github/workflows/ci.yaml`](.github/workflows/ci.yaml)):
 
 ```bash
 nix flake check
