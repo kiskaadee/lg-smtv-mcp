@@ -93,12 +93,22 @@ def test_service_template_enables_sandboxing_baseline_in_service_section():
     assert service_section.get("lockpersonality") == "yes"
 
 
+def _skip_if_nix_sandbox_lacks_run_systemd(res: subprocess.CompletedProcess[str]) -> None:
+    """Skip systemd-analyze checks only when the Nix build sandbox lacks /run/systemd/."""
+    # Why: Even with --root=<path> and --offline=yes, systemd-analyze unconditionally calls
+    # mkdirat("/run/systemd"), which fails inside the isolated Nix build sandbox (no /run).
+    # In nix develop and on normal hosts /run/systemd/ exists, so both checks remain enforced.
+    if res.returncode != 0 and "Failed to create directory '/run/systemd/'" in res.stderr:
+        pytest.skip("systemd-analyze requires /run/systemd/ (unavailable in Nix build sandbox)")
+
+
 def test_systemd_analyze_verify_succeeds_on_substituted_template(
     systemd_analyze_bin: str, substituted_service_file: Path
 ):
     cmd = [systemd_analyze_bin, "verify", str(substituted_service_file)]
     # CR-04: Subprocess timeout prevents CI hang
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=30.0)
+    _skip_if_nix_sandbox_lacks_run_systemd(res)
 
     # CR-01: Fail on warnings such as 'Unknown key' or 'Unknown lvalue' that exit 0
     assert "Unknown key" not in res.stderr, f"Unknown key in template: {res.stderr}"
@@ -112,6 +122,7 @@ def test_systemd_analyze_security_reports_ok_exposure_bracket(
     cmd = [systemd_analyze_bin, "--offline=yes", "security", str(substituted_service_file)]
     # CR-04: Subprocess timeout prevents CI hang
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=30.0)
+    _skip_if_nix_sandbox_lacks_run_systemd(res)
     assert res.returncode == 0, f"systemd-analyze security failed: {res.stderr}"
 
     # CR-05: Regex-parse the numeric exposure score and assert it satisfies the OK bracket (<= 5.0)
