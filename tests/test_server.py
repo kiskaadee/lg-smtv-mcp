@@ -19,7 +19,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 from lg_smtv_mcp.config import TvConfig
 from lg_smtv_mcp.errors import ErrorCode, TvError
 from lg_smtv_mcp.server import create_http_app, create_mcp_server
-from lg_smtv_mcp.tv_core import CaptureResult, ConnectionState, TvManager
+from lg_smtv_mcp.tv_core import CaptureResult, ConnectionState, KeysResult, TextResult, TvManager
 from tests.conftest import FakeWebSocketTransport
 
 _TEST_JPEG = b"\xff\xd8\xff\xe0test-jpeg"
@@ -329,6 +329,89 @@ async def test_server_keys_capture_returns_text_only_on_capture_error(tmp_path: 
     meta = json.loads(text_block.text)
     assert meta["keys_sent"] is True
     assert meta["capture_error"] == "SCREENSHOT_UNAVAILABLE: Dev Mode expired"
+
+
+async def test_server_keys_forwards_wait_for_change_to_manager(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    capturer = _FakeCapturer()
+    forwarded: list[bool] = []
+    async with _started_manager(tmp_path, capturer=capturer) as (config, mgr, _):
+        orig_send_keys = mgr.send_keys
+
+        async def spy_send_keys(
+            keys: list[str],
+            delay_ms: int = 250,
+            settle_ms: int = 800,
+            capture: bool = False,
+            wait_for_change: bool = False,
+        ) -> KeysResult:
+            forwarded.append(wait_for_change)
+            return await orig_send_keys(
+                keys,
+                delay_ms=delay_ms,
+                settle_ms=settle_ms,
+                capture=capture,
+                wait_for_change=wait_for_change,
+            )
+
+        monkeypatch.setattr(mgr, "send_keys", spy_send_keys)
+        server = create_mcp_server(config, manager=mgr)
+
+        await server.call_tool("keys", {"keys": ["UP"], "delay_ms": 0, "settle_ms": 0})
+        await server.call_tool(
+            "keys",
+            {
+                "keys": ["UP"],
+                "delay_ms": 0,
+                "settle_ms": 0,
+                "capture": True,
+                "wait_for_change": True,
+            },
+        )
+
+    assert forwarded == [False, True]
+
+
+async def test_server_type_text_forwards_wait_for_change_to_manager(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    capturer = _FakeCapturer()
+    forwarded: list[bool] = []
+    async with _started_manager(tmp_path, capturer=capturer) as (config, mgr, _):
+        orig_type_text = mgr.type_text
+
+        async def spy_type_text(
+            text: str,
+            send_enter: bool = True,
+            capture: bool = False,
+            wait_for_change: bool = False,
+        ) -> TextResult:
+            forwarded.append(wait_for_change)
+            return await orig_type_text(
+                text,
+                send_enter=send_enter,
+                capture=capture,
+                wait_for_change=wait_for_change,
+            )
+
+        monkeypatch.setattr(mgr, "type_text", spy_type_text)
+        server = create_mcp_server(config, manager=mgr)
+
+        await server.call_tool("type_text", {"text": "hi", "send_enter": False})
+        await server.call_tool(
+            "type_text",
+            {
+                "text": "hi",
+                "send_enter": False,
+                "capture": True,
+                "wait_for_change": True,
+            },
+        )
+
+    assert forwarded == [False, True]
 
 
 async def test_server_http_app_rejects_unauthenticated_mcp_request_with_401(tmp_path: Path) -> None:

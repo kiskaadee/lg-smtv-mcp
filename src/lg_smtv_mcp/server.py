@@ -51,16 +51,26 @@ def _register_tools(server: MCPServer, tv_manager: TvManager, config: TvConfig) 
     async def get_state() -> dict[str, Any]:
         return asdict(tv_manager.get_state())
 
-    @server.tool(description="Send a batch of remote control button keys with optional screenshot.")
+    @server.tool(
+        description=(
+            "Send a batch of remote control button keys with optional screenshot "
+            "and change-settle retry."
+        )
+    )
     async def keys(
         keys: list[str],
         delay_ms: int = 250,
         settle_ms: int = 800,
         capture: bool = False,
+        wait_for_change: bool = False,
     ) -> list[TextContent | ImageContent]:
         res = await _run_tv_call(
             lambda: tv_manager.send_keys(
-                keys, delay_ms=delay_ms, settle_ms=settle_ms, capture=capture
+                keys,
+                delay_ms=delay_ms,
+                settle_ms=settle_ms,
+                capture=capture,
+                wait_for_change=wait_for_change,
             )
         )
         metadata: dict[str, Any] = {"keys_sent": res.keys_sent, "count": res.count}
@@ -77,16 +87,22 @@ def _register_tools(server: MCPServer, tv_manager: TvManager, config: TvConfig) 
     @server.tool(
         description=(
             "Insert text via webOS IME (requires the TV's native on-screen keyboard to be open), "
-            "optionally pressing Enter and capturing a screenshot."
+            "optionally pressing Enter and capturing a screenshot with change-settle retry."
         )
     )
     async def type_text(
         text: str,
         send_enter: bool = True,
         capture: bool = False,
+        wait_for_change: bool = False,
     ) -> list[TextContent | ImageContent]:
         res = await _run_tv_call(
-            lambda: tv_manager.type_text(text, send_enter=send_enter, capture=capture)
+            lambda: tv_manager.type_text(
+                text,
+                send_enter=send_enter,
+                capture=capture,
+                wait_for_change=wait_for_change,
+            )
         )
         metadata: dict[str, Any] = {
             "text_sent": res.text_sent,
