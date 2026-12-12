@@ -255,7 +255,7 @@ class TvManager:
 
                 if self._wake_requested:
                     self.state = ConnectionState.WAKING
-                    await asyncio.sleep(self._wake_poll_interval)
+                    await self._sleep_fn(self._wake_poll_interval)
                     continue
 
                 self.state = ConnectionState.STANDBY_OFFLINE
@@ -501,7 +501,7 @@ class TvManager:
             if not capture:
                 return KeysResult(keys_sent=True, count=count)
             if settle_ms > 0:
-                await asyncio.sleep(settle_ms / 1000.0)
+                await self._sleep_fn(settle_ms / 1000.0)
             cap, cap_err = await self._capture_after_ui(ssap, wait_for_change=wait_for_change)
             return KeysResult(
                 keys_sent=True,
