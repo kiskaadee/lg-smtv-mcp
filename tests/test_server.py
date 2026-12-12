@@ -19,7 +19,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 from lg_smtv_mcp.config import TvConfig
 from lg_smtv_mcp.errors import ErrorCode, TvError
 from lg_smtv_mcp.server import create_http_app, create_mcp_server
-from lg_smtv_mcp.tv_core import CaptureResult, ConnectionState, KeysResult, TextResult, TvManager
+from lg_smtv_mcp.tv_core import CaptureResult, ConnectionState, TvManager
 from tests.conftest import FakeWebSocketTransport
 
 _TEST_JPEG = b"\xff\xd8\xff\xe0test-jpeg"
@@ -27,8 +27,15 @@ _TEST_SHA256 = hashlib.sha256(_TEST_JPEG).hexdigest()
 
 
 class _FakeCapturer:
-    def __init__(self, *, error: TvError | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        error: TvError | None = None,
+        outcomes: list[CaptureResult | TvError] | None = None,
+    ) -> None:
         self._error = error
+        self._outcomes = list(outcomes) if outcomes is not None else None
+        self.calls = 0
         self.closed = False
 
     async def capture_frame(
@@ -36,6 +43,12 @@ class _FakeCapturer:
         ssap_request_fn: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
     ) -> CaptureResult:
         _ = ssap_request_fn
+        self.calls += 1
+        if self._outcomes is not None and self.calls <= len(self._outcomes):
+            outcome = self._outcomes[self.calls - 1]
+            if isinstance(outcome, TvError):
+                raise outcome
+            return outcome
         if self._error is not None:
             raise self._error
         return CaptureResult(
@@ -123,6 +136,7 @@ async def _started_manager(
     max_volume: int = 30,
     capturer: _FakeCapturer | None = None,
     replies: dict[str, dict[str, Any]] | None = None,
+    sleep_fn: Callable[[float], Awaitable[None]] | None = None,
 ) -> AsyncGenerator[tuple[TvConfig, TvManager, list[tuple[str, dict[str, Any]]]]]:
     sent_requests: list[tuple[str, dict[str, Any]]] = []
     pointer_ws = FakeWebSocketTransport()
@@ -142,6 +156,7 @@ async def _started_manager(
         connect_fn=connect_fn,
         capture_client=capturer,
         backoff_steps=(10.0,),
+        sleep_fn=sleep_fn,
     )
     await mgr.start()
     try:
@@ -331,36 +346,37 @@ async def test_server_keys_capture_returns_text_only_on_capture_error(tmp_path: 
     assert meta["capture_error"] == "SCREENSHOT_UNAVAILABLE: Dev Mode expired"
 
 
-async def test_server_keys_forwards_wait_for_change_to_manager(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    capturer = _FakeCapturer()
-    forwarded: list[bool] = []
-    async with _started_manager(tmp_path, capturer=capturer) as (config, mgr, _):
-        orig_send_keys = mgr.send_keys
+async def test_server_keys_forwards_wait_for_change_to_manager(tmp_path: Path) -> None:
+    first = CaptureResult(
+        image_bytes=b"img1",
+        frame_sha256="sha1",
+        changed_since_last=False,
+        size_bytes=4,
+    )
+    second = CaptureResult(
+        image_bytes=b"img2",
+        frame_sha256="sha2",
+        changed_since_last=True,
+        size_bytes=4,
+    )
+    capturer = _FakeCapturer(outcomes=[first, first, second])
 
-        async def spy_send_keys(
-            keys: list[str],
-            delay_ms: int = 250,
-            settle_ms: int = 800,
-            capture: bool = False,
-            wait_for_change: bool = False,
-        ) -> KeysResult:
-            forwarded.append(wait_for_change)
-            return await orig_send_keys(
-                keys,
-                delay_ms=delay_ms,
-                settle_ms=settle_ms,
-                capture=capture,
-                wait_for_change=wait_for_change,
-            )
+    async def no_sleep(_seconds: float) -> None:
+        await asyncio.sleep(0)
 
-        monkeypatch.setattr(mgr, "send_keys", spy_send_keys)
+    async with _started_manager(tmp_path, capturer=capturer, sleep_fn=no_sleep) as (config, mgr, _):
         server = create_mcp_server(config, manager=mgr)
-
-        await server.call_tool("keys", {"keys": ["UP"], "delay_ms": 0, "settle_ms": 0})
-        await server.call_tool(
+        res_no_wait = await server.call_tool(
+            "keys",
+            {
+                "keys": ["UP"],
+                "delay_ms": 0,
+                "settle_ms": 0,
+                "capture": True,
+                "wait_for_change": False,
+            },
+        )
+        res_wait = await server.call_tool(
             "keys",
             {
                 "keys": ["UP"],
@@ -371,37 +387,56 @@ async def test_server_keys_forwards_wait_for_change_to_manager(
             },
         )
 
-    assert forwarded == [False, True]
+    assert isinstance(res_no_wait, CallToolResult)
+    assert len(res_no_wait.content) == 2
+    assert isinstance(res_no_wait.content[0], TextContent)
+    assert isinstance(res_no_wait.content[1], ImageContent)
+    meta_no_wait = json.loads(res_no_wait.content[0].text)
+    assert meta_no_wait["frame_sha256"] == "sha1"
+    assert meta_no_wait["changed_since_last"] is False
+    assert base64.b64decode(res_no_wait.content[1].data) == b"img1"
+
+    assert isinstance(res_wait, CallToolResult)
+    assert len(res_wait.content) == 2
+    assert isinstance(res_wait.content[0], TextContent)
+    assert isinstance(res_wait.content[1], ImageContent)
+    meta_wait = json.loads(res_wait.content[0].text)
+    assert meta_wait["frame_sha256"] == "sha2"
+    assert meta_wait["changed_since_last"] is True
+    assert base64.b64decode(res_wait.content[1].data) == b"img2"
+    assert capturer.calls == 3
 
 
-async def test_server_type_text_forwards_wait_for_change_to_manager(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    capturer = _FakeCapturer()
-    forwarded: list[bool] = []
-    async with _started_manager(tmp_path, capturer=capturer) as (config, mgr, _):
-        orig_type_text = mgr.type_text
+async def test_server_type_text_forwards_wait_for_change_to_manager(tmp_path: Path) -> None:
+    first = CaptureResult(
+        image_bytes=b"img1",
+        frame_sha256="sha1",
+        changed_since_last=False,
+        size_bytes=4,
+    )
+    second = CaptureResult(
+        image_bytes=b"img2",
+        frame_sha256="sha2",
+        changed_since_last=True,
+        size_bytes=4,
+    )
+    capturer = _FakeCapturer(outcomes=[first, first, second])
 
-        async def spy_type_text(
-            text: str,
-            send_enter: bool = True,
-            capture: bool = False,
-            wait_for_change: bool = False,
-        ) -> TextResult:
-            forwarded.append(wait_for_change)
-            return await orig_type_text(
-                text,
-                send_enter=send_enter,
-                capture=capture,
-                wait_for_change=wait_for_change,
-            )
+    async def no_sleep(_seconds: float) -> None:
+        await asyncio.sleep(0)
 
-        monkeypatch.setattr(mgr, "type_text", spy_type_text)
+    async with _started_manager(tmp_path, capturer=capturer, sleep_fn=no_sleep) as (config, mgr, _):
         server = create_mcp_server(config, manager=mgr)
-
-        await server.call_tool("type_text", {"text": "hi", "send_enter": False})
-        await server.call_tool(
+        res_no_wait = await server.call_tool(
+            "type_text",
+            {
+                "text": "hi",
+                "send_enter": False,
+                "capture": True,
+                "wait_for_change": False,
+            },
+        )
+        res_wait = await server.call_tool(
             "type_text",
             {
                 "text": "hi",
@@ -411,7 +446,24 @@ async def test_server_type_text_forwards_wait_for_change_to_manager(
             },
         )
 
-    assert forwarded == [False, True]
+    assert isinstance(res_no_wait, CallToolResult)
+    assert len(res_no_wait.content) == 2
+    assert isinstance(res_no_wait.content[0], TextContent)
+    assert isinstance(res_no_wait.content[1], ImageContent)
+    meta_no_wait = json.loads(res_no_wait.content[0].text)
+    assert meta_no_wait["frame_sha256"] == "sha1"
+    assert meta_no_wait["changed_since_last"] is False
+    assert base64.b64decode(res_no_wait.content[1].data) == b"img1"
+
+    assert isinstance(res_wait, CallToolResult)
+    assert len(res_wait.content) == 2
+    assert isinstance(res_wait.content[0], TextContent)
+    assert isinstance(res_wait.content[1], ImageContent)
+    meta_wait = json.loads(res_wait.content[0].text)
+    assert meta_wait["frame_sha256"] == "sha2"
+    assert meta_wait["changed_since_last"] is True
+    assert base64.b64decode(res_wait.content[1].data) == b"img2"
+    assert capturer.calls == 3
 
 
 async def test_server_http_app_rejects_unauthenticated_mcp_request_with_401(tmp_path: Path) -> None:

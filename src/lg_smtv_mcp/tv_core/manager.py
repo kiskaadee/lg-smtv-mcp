@@ -28,6 +28,8 @@ from lg_smtv_mcp.tv_core.ssap import SsapClient, websockets_connect
 logger = logging.getLogger(__name__)
 
 type EventWaitFn = Callable[[asyncio.Event, float], Awaitable[None]]
+type SleepFn = Callable[[float], Awaitable[None]]
+type ClockFn = Callable[[], float]
 
 
 async def wait_event_or_timeout(event: asyncio.Event, timeout: float) -> None:
@@ -90,12 +92,16 @@ class TvManager:
         wake_timeout: float = 45.0,
         ui_lock_timeout: float = 25.0,
         wait_fn: EventWaitFn = wait_event_or_timeout,
+        sleep_fn: SleepFn | None = None,
+        clock_fn: ClockFn | None = None,
     ) -> None:
         self._config = config
         self._connect_fn = connect_fn
         self._capture_client = capture_client
         self._wol_fn = wol_fn
         self._wait_fn = wait_fn
+        self._sleep_fn: SleepFn = asyncio.sleep if sleep_fn is None else sleep_fn
+        self._clock_fn: ClockFn = time.monotonic if clock_fn is None else clock_fn
         self._backoff_steps = backoff_steps
         self._wake_poll_interval = wake_poll_interval
         self._wake_timeout = wake_timeout
@@ -444,18 +450,18 @@ class TvManager:
         # Why: Bound attempt #1, the 500ms settle sleep, and attempt #2 to a shared 6.0s
         # budget, falling back to the valid first capture so slow or failed retries never
         # stall tool calls or discard an already-captured frame.
-        deadline = time.monotonic() + 6.0
+        deadline = self._clock_fn() + 6.0
         cap, cap_err = await self._capture_optional(ssap)
         if cap is None or cap.changed_since_last:
             return cap, cap_err
 
-        remaining = deadline - time.monotonic()
+        remaining = deadline - self._clock_fn()
         if remaining <= 0:
             return cap, None
 
         try:
             async with asyncio.timeout(remaining):
-                await asyncio.sleep(0.5)
+                await self._sleep_fn(0.5)
                 cap2, _ = await self._capture_optional(ssap)
         except TimeoutError:
             return cap, None

@@ -1,6 +1,5 @@
 import asyncio
 import json
-import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -765,16 +764,14 @@ async def test_manager_type_text_capture_returns_partial_success_when_capture_fa
     ]
 
 
-def _spy_sleep(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+def _make_sleep_spy() -> tuple[list[float], Callable[[float], Awaitable[None]]]:
     sleeps: list[float] = []
-    real_sleep = asyncio.sleep
 
     async def fake_sleep(seconds: float) -> None:
         sleeps.append(seconds)
-        await real_sleep(0)
+        await asyncio.sleep(0)
 
-    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
-    return sleeps
+    return sleeps, fake_sleep
 
 
 def _capture_result(sha256: str, *, changed_since_last: bool, image_bytes: bytes) -> CaptureResult:
@@ -788,7 +785,6 @@ def _capture_result(sha256: str, *, changed_since_last: bool, image_bytes: bytes
 
 async def test_manager_send_keys_wait_for_change_false_preserves_single_capture(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pointer_ws = FakeWebSocketTransport()
     ssap_ws = _make_online_transport(on_request=_pointer_socket_reply)
@@ -799,16 +795,16 @@ async def test_manager_send_keys_wait_for_change_false_preserves_single_capture(
     first = _capture_result("sha1", changed_since_last=False, image_bytes=b"img1")
     second = _capture_result("sha2", changed_since_last=True, image_bytes=b"img2")
     capturer = _FakeCapturer(outcomes=[first, second])
-    sleeps = _spy_sleep(monkeypatch)
+    sleeps, fake_sleep = _make_sleep_spy()
 
     mgr = TvManager(
         _make_config(tmp_path),
         connect_fn=connect_fn,
         capture_client=capturer,
         backoff_steps=(10.0,),
+        sleep_fn=fake_sleep,
     )
     async with _started(mgr):
-        sleeps.clear()
         res = await mgr.send_keys(
             ["UP"], delay_ms=0, settle_ms=0, capture=True, wait_for_change=False
         )
@@ -821,7 +817,6 @@ async def test_manager_send_keys_wait_for_change_false_preserves_single_capture(
 
 async def test_manager_type_text_wait_for_change_false_preserves_single_capture(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sent_requests: list[tuple[str, dict[str, Any]]] = []
 
@@ -831,16 +826,16 @@ async def test_manager_type_text_wait_for_change_false_preserves_single_capture(
     first = _capture_result("sha1", changed_since_last=False, image_bytes=b"img1")
     second = _capture_result("sha2", changed_since_last=True, image_bytes=b"img2")
     capturer = _FakeCapturer(outcomes=[first, second])
-    sleeps = _spy_sleep(monkeypatch)
+    sleeps, fake_sleep = _make_sleep_spy()
 
     mgr = TvManager(
         _make_config(tmp_path),
         connect_fn=connect_fn,
         capture_client=capturer,
         backoff_steps=(10.0,),
+        sleep_fn=fake_sleep,
     )
     async with _started(mgr):
-        sleeps.clear()
         res = await mgr.type_text("anime", send_enter=False, capture=True, wait_for_change=False)
 
     assert capturer.calls == 1
@@ -851,7 +846,6 @@ async def test_manager_type_text_wait_for_change_false_preserves_single_capture(
 
 async def test_manager_send_keys_wait_for_change_with_capture_false_is_noop(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pointer_ws = FakeWebSocketTransport()
     ssap_ws = _make_online_transport(on_request=_pointer_socket_reply)
@@ -860,16 +854,16 @@ async def test_manager_send_keys_wait_for_change_with_capture_false_is_noop(
         return pointer_ws if url == POINTER_URL else ssap_ws
 
     capturer = _FakeCapturer()
-    sleeps = _spy_sleep(monkeypatch)
+    sleeps, fake_sleep = _make_sleep_spy()
 
     mgr = TvManager(
         _make_config(tmp_path),
         connect_fn=connect_fn,
         capture_client=capturer,
         backoff_steps=(10.0,),
+        sleep_fn=fake_sleep,
     )
     async with _started(mgr):
-        sleeps.clear()
         res = await mgr.send_keys(
             ["UP"], delay_ms=0, settle_ms=0, capture=False, wait_for_change=True
         )
@@ -881,7 +875,6 @@ async def test_manager_send_keys_wait_for_change_with_capture_false_is_noop(
 
 async def test_manager_type_text_wait_for_change_with_capture_false_is_noop(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sent_requests: list[tuple[str, dict[str, Any]]] = []
 
@@ -889,16 +882,16 @@ async def test_manager_type_text_wait_for_change_with_capture_false_is_noop(
         return _recording_transport(sent_requests)
 
     capturer = _FakeCapturer()
-    sleeps = _spy_sleep(monkeypatch)
+    sleeps, fake_sleep = _make_sleep_spy()
 
     mgr = TvManager(
         _make_config(tmp_path),
         connect_fn=connect_fn,
         capture_client=capturer,
         backoff_steps=(10.0,),
+        sleep_fn=fake_sleep,
     )
     async with _started(mgr):
-        sleeps.clear()
         res = await mgr.type_text("anime", send_enter=False, capture=False, wait_for_change=True)
 
     assert capturer.calls == 0
@@ -929,7 +922,6 @@ async def test_manager_type_text_wait_for_change_with_capture_false_is_noop(
 )
 async def test_manager_send_keys_wait_for_change_skips_retry_when_changed_or_unavailable(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     capturer_factory: Callable[[], _FakeCapturer | None],
     expected_sha: str | None,
     expected_calls: int,
@@ -941,16 +933,16 @@ async def test_manager_send_keys_wait_for_change_skips_retry_when_changed_or_una
         return pointer_ws if url == POINTER_URL else ssap_ws
 
     capturer = capturer_factory()
-    sleeps = _spy_sleep(monkeypatch)
+    sleeps, fake_sleep = _make_sleep_spy()
 
     mgr = TvManager(
         _make_config(tmp_path),
         connect_fn=connect_fn,
         capture_client=capturer,
         backoff_steps=(10.0,),
+        sleep_fn=fake_sleep,
     )
     async with _started(mgr):
-        sleeps.clear()
         res = await mgr.send_keys(
             ["UP"], delay_ms=0, settle_ms=0, capture=True, wait_for_change=True
         )
@@ -963,7 +955,6 @@ async def test_manager_send_keys_wait_for_change_skips_retry_when_changed_or_una
 
 async def test_manager_send_keys_wait_for_change_retries_after_settle_and_returns_second_capture(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pointer_ws = FakeWebSocketTransport()
     ssap_ws = _make_online_transport(on_request=_pointer_socket_reply)
@@ -974,16 +965,16 @@ async def test_manager_send_keys_wait_for_change_retries_after_settle_and_return
     first = _capture_result("sha1", changed_since_last=False, image_bytes=b"img1")
     second = _capture_result("sha2", changed_since_last=True, image_bytes=b"img2")
     capturer = _FakeCapturer(outcomes=[first, second])
-    sleeps = _spy_sleep(monkeypatch)
+    sleeps, fake_sleep = _make_sleep_spy()
 
     mgr = TvManager(
         _make_config(tmp_path),
         connect_fn=connect_fn,
         capture_client=capturer,
         backoff_steps=(10.0,),
+        sleep_fn=fake_sleep,
     )
     async with _started(mgr):
-        sleeps.clear()
         res = await mgr.send_keys(
             ["UP"], delay_ms=0, settle_ms=0, capture=True, wait_for_change=True
         )
@@ -998,7 +989,6 @@ async def test_manager_send_keys_wait_for_change_retries_after_settle_and_return
 
 async def test_manager_type_text_wait_for_change_retries_after_settle_and_returns_second_capture(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sent_requests: list[tuple[str, dict[str, Any]]] = []
 
@@ -1008,16 +998,16 @@ async def test_manager_type_text_wait_for_change_retries_after_settle_and_return
     first = _capture_result("sha1", changed_since_last=False, image_bytes=b"img1")
     second = _capture_result("sha2", changed_since_last=True, image_bytes=b"img2")
     capturer = _FakeCapturer(outcomes=[first, second])
-    sleeps = _spy_sleep(monkeypatch)
+    sleeps, fake_sleep = _make_sleep_spy()
 
     mgr = TvManager(
         _make_config(tmp_path),
         connect_fn=connect_fn,
         capture_client=capturer,
         backoff_steps=(10.0,),
+        sleep_fn=fake_sleep,
     )
     async with _started(mgr):
-        sleeps.clear()
         res = await mgr.type_text("anime", send_enter=True, capture=True, wait_for_change=True)
 
     assert capturer.calls == 2
@@ -1030,7 +1020,6 @@ async def test_manager_type_text_wait_for_change_retries_after_settle_and_return
 
 async def test_manager_send_keys_wait_for_change_keeps_first_capture_when_retry_fails(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pointer_ws = FakeWebSocketTransport()
     ssap_ws = _make_online_transport(on_request=_pointer_socket_reply)
@@ -1042,16 +1031,16 @@ async def test_manager_send_keys_wait_for_change_keeps_first_capture_when_retry_
     capturer = _FakeCapturer(
         outcomes=[first, TvError(ErrorCode.SCREENSHOT_UNAVAILABLE, "Dev Mode expired")]
     )
-    sleeps = _spy_sleep(monkeypatch)
+    sleeps, fake_sleep = _make_sleep_spy()
 
     mgr = TvManager(
         _make_config(tmp_path),
         connect_fn=connect_fn,
         capture_client=capturer,
         backoff_steps=(10.0,),
+        sleep_fn=fake_sleep,
     )
     async with _started(mgr):
-        sleeps.clear()
         res = await mgr.send_keys(
             ["UP"], delay_ms=0, settle_ms=0, capture=True, wait_for_change=True
         )
@@ -1066,7 +1055,6 @@ async def test_manager_send_keys_wait_for_change_keeps_first_capture_when_retry_
 
 async def test_manager_type_text_wait_for_change_keeps_first_capture_when_retry_fails(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sent_requests: list[tuple[str, dict[str, Any]]] = []
 
@@ -1077,16 +1065,16 @@ async def test_manager_type_text_wait_for_change_keeps_first_capture_when_retry_
     capturer = _FakeCapturer(
         outcomes=[first, TvError(ErrorCode.SCREENSHOT_UNAVAILABLE, "Dev Mode expired")]
     )
-    sleeps = _spy_sleep(monkeypatch)
+    sleeps, fake_sleep = _make_sleep_spy()
 
     mgr = TvManager(
         _make_config(tmp_path),
         connect_fn=connect_fn,
         capture_client=capturer,
         backoff_steps=(10.0,),
+        sleep_fn=fake_sleep,
     )
     async with _started(mgr):
-        sleeps.clear()
         res = await mgr.type_text("anime", send_enter=False, capture=True, wait_for_change=True)
 
     assert capturer.calls == 2
@@ -1099,7 +1087,6 @@ async def test_manager_type_text_wait_for_change_keeps_first_capture_when_retry_
 
 async def test_manager_send_keys_wait_for_change_keeps_first_capture_when_budget_times_out(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pointer_ws = FakeWebSocketTransport()
     ssap_ws = _make_online_transport(on_request=_pointer_socket_reply)
@@ -1107,25 +1094,29 @@ async def test_manager_send_keys_wait_for_change_keeps_first_capture_when_budget
     async def connect_fn(url: str) -> FakeWebSocketTransport:
         return pointer_ws if url == POINTER_URL else ssap_ws
 
-    real_monotonic = time.monotonic
-    offset = 0.0
-    monkeypatch.setattr(time, "monotonic", lambda: real_monotonic() + offset)
+    now = 100.0
 
-    def advance_on_first_call(call_num: int) -> None:
-        nonlocal offset
+    def fake_clock() -> float:
+        return now
+
+    def on_call(call_num: int) -> None:
+        nonlocal now
         if call_num == 1:
-            offset = 5.95
+            now = 105.95
+        elif call_num == 2:
+            raise TimeoutError
 
     first = _capture_result("sha1", changed_since_last=False, image_bytes=b"img1")
-    gate = asyncio.Event()
-    capturer = _FakeCapturer(outcomes=[first], gate=gate, on_call=advance_on_first_call)
-    _spy_sleep(monkeypatch)
+    capturer = _FakeCapturer(outcomes=[first], on_call=on_call)
+    sleeps, fake_sleep = _make_sleep_spy()
 
     mgr = TvManager(
         _make_config(tmp_path),
         connect_fn=connect_fn,
         capture_client=capturer,
         backoff_steps=(10.0,),
+        sleep_fn=fake_sleep,
+        clock_fn=fake_clock,
     )
     async with _started(mgr):
         res = await mgr.send_keys(
@@ -1133,6 +1124,51 @@ async def test_manager_send_keys_wait_for_change_keeps_first_capture_when_budget
         )
 
     assert capturer.calls == 2
+    assert sleeps == [pytest.approx(0.5)]
+    assert res.frame_sha256 == "sha1"
+    assert res.changed_since_last is False
+    assert res.image_bytes == b"img1"
+    assert res.capture_error is None
+
+
+async def test_manager_send_keys_wait_for_change_skips_retry_when_budget_already_exhausted(
+    tmp_path: Path,
+) -> None:
+    pointer_ws = FakeWebSocketTransport()
+    ssap_ws = _make_online_transport(on_request=_pointer_socket_reply)
+
+    async def connect_fn(url: str) -> FakeWebSocketTransport:
+        return pointer_ws if url == POINTER_URL else ssap_ws
+
+    now = 100.0
+
+    def fake_clock() -> float:
+        return now
+
+    def advance_past_budget(call_num: int) -> None:
+        nonlocal now
+        if call_num == 1:
+            now = 106.0
+
+    first = _capture_result("sha1", changed_since_last=False, image_bytes=b"img1")
+    capturer = _FakeCapturer(outcomes=[first], on_call=advance_past_budget)
+    sleeps, fake_sleep = _make_sleep_spy()
+
+    mgr = TvManager(
+        _make_config(tmp_path),
+        connect_fn=connect_fn,
+        capture_client=capturer,
+        backoff_steps=(10.0,),
+        sleep_fn=fake_sleep,
+        clock_fn=fake_clock,
+    )
+    async with _started(mgr):
+        res = await mgr.send_keys(
+            ["UP"], delay_ms=0, settle_ms=0, capture=True, wait_for_change=True
+        )
+
+    assert capturer.calls == 1
+    assert sleeps == []
     assert res.frame_sha256 == "sha1"
     assert res.changed_since_last is False
     assert res.image_bytes == b"img1"
