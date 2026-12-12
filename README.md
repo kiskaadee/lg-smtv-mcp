@@ -64,12 +64,12 @@ Implementation is tracked on the [Project Pipeline](https://github.com/users/kis
 | :--- | :--- | :--- |
 | **M1** | Core config, `tv_core` engine, FastMCP tools, Bearer auth, `pair`/`serve` CLI, E2E verification | Complete (`#1`–`#4` merged on `main`) |
 | **M2** | Developer Mode SFTP screenshot capture (`asyncssh`), systemd unit, E2E test hardening, sandboxing | Complete (`#11`–`#13`, `#17` merged on `main`) |
-| **M2.1** | Host-side JPEG downscaling (`#20`), immediate `turn_off` standby (`#1`), Nix sandbox tests (`#2`), settle retry (`#3`) | In progress (`#20`, `#1`–`#2` merged; `#3` open) |
+| **M2.1** | Host-side JPEG downscaling (`#20`), immediate `turn_off` standby (`#1`), Nix sandbox tests (`#2`), settle retry (`#3`) | Complete (`#20`, `#1`–`#3` merged on `main`) |
 
 Implemented in [`TvManager`](src/lg_smtv_mcp/tv_core/manager.py) and exposed via [`server.py`](src/lg_smtv_mcp/server.py):
 - Persistent SSAP multiplexing and `subscribe`-backed state snapshots (`get_state`: `volume`, `muted`, `sound_output`, `foreground_app`)
 - Stepped reconnect backoff and explicit Wake-on-LAN coalescing (`tv_wake`, bounded by `WAKE_TIMEOUT`)
-- Allowlisted pointer button sequences (`keys`) and IME text entry (`type_text`) with optional `capture` hook (`screenshot`)
+- Allowlisted pointer button sequences (`keys`) and IME text entry (`type_text`) with optional `capture` and `wait_for_change` settle retry (`screenshot`)
 - App discovery/launching (`list_apps`, `launch`), volume/mute guardrails (`set_volume`, `set_mute`), input discovery/switching (`list_inputs`, `switch_input`), `turn_off`, and opt-in `raw_ssap` (`ENABLE_RAW_SSAP=true`)
 
 ---

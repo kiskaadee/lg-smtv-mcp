@@ -2,15 +2,16 @@
 
 ## Current Direction
 
-`lg-smtv-mcp` has completed Milestone M2 (capture, E2E hardening, and systemd deployment packaging) and `#17` (`systemd` sandboxing hardening). Active work is **Milestone M2.1: Live-TV Polish & Latency Optimizations** (3/4 complete), focused on adding optional `wait_for_change` settle retry on `keys`/`type_text` capture (`#3`).
+`lg-smtv-mcp` has completed Milestones M1, M2, `#17` (`systemd` sandboxing hardening), and **M2.1: Live-TV Polish & Latency Optimizations** (4/4 complete). No active items are currently queued in `Near Term`.
 
 ## Near Term
 
-- **#3 (`M2.1`):** `feat(capture): add optional wait_for_change settle retry on keys/type_text capture` (formerly Gitea `#23`; 500ms bounded retry within the shared 6.0s capture budget when `changed_since_last=false`).
+- *(None — Milestone M2.1 is complete; ready for next milestone planning.)*
 
 ## Completed
 
-### M2.1: Live-TV Polish & Latency Optimizations (In Progress — Completed Items)
+### M2.1: Live-TV Polish & Latency Optimizations (Completed 2026-12-12)
+- **#3 (PR [#6](https://github.com/kiskaadee/lg-smtv-mcp/pull/6), Completed 2026-12-12, formerly Gitea #23):** Added `wait_for_change: bool = False` to `keys` and `type_text` across [`server.py`](src/lg_smtv_mcp/server.py) and [`manager.py`](src/lg_smtv_mcp/tv_core/manager.py) (`_capture_after_ui()`), performing a `500ms` settle + single retry within a shared `6.0s` capture budget when `changed_since_last=false` and falling back to the first valid `CaptureResult` on retry failure or timeout.
 - **#2 (PR [#5](https://github.com/kiskaadee/lg-smtv-mcp/pull/5), Completed 2026-12-11, formerly Gitea #22):** Added `_skip_if_nix_sandbox_lacks_run_systemd(res)` in [`tests/test_deploy.py`](tests/test_deploy.py) to skip `systemd-analyze` checks strictly when `/run/systemd/` is unavailable inside the isolated Nix build sandbox, keeping `nix develop` and host enforcement strict.
 - **#1 (PR [#4](https://github.com/kiskaadee/lg-smtv-mcp/pull/4), Completed 2026-12-02, formerly Gitea #21):** Updated `TvManager.turn_off()` ([`manager.py`](src/lg_smtv_mcp/tv_core/manager.py)) to transition immediately to `STANDBY_OFFLINE`, clear `_connected_event`, tear down transports, and notify `_connection_loop()` when `returnValue is True`, so immediate `tv_wake()` calls send WoL rather than returning `already_connected`.
 - **#20 (PR [#24](https://gitea.roadtotech.me/kiskaadee/lg-smtv-mcp/pulls/24), Completed 2026-11-19):** Added optional `CAPTURE_MAX_WIDTH` (`64..3840`) and `CAPTURE_JPEG_QUALITY` (`1..95`) settings in [`config.py`](src/lg_smtv_mcp/config.py), added `pillow` runtime dependency, and implemented host-side JPEG downscaling/recompression in [`capture.py`](src/lg_smtv_mcp/tv_core/capture.py) (reducing median live-TV capture size by 69.1% and disk-only offloads from 60% to 7%).
