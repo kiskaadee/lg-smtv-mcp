@@ -431,12 +431,43 @@ class TvManager:
                 return None, str(exc)
             raise
 
+    async def _capture_after_ui(
+        self,
+        ssap: SsapClient,
+        *,
+        wait_for_change: bool = False,
+    ) -> tuple[CaptureResult | None, str | None]:
+        """Capture after a UI action, optionally retrying once if the frame is unchanged."""
+        if not wait_for_change:
+            return await self._capture_optional(ssap)
+
+        # Why: Bound attempt #1, the 500ms settle sleep, and attempt #2 to a shared 6.0s
+        # budget, falling back to the valid first capture so slow or failed retries never
+        # stall tool calls or discard an already-captured frame.
+        deadline = time.monotonic() + 6.0
+        cap, cap_err = await self._capture_optional(ssap)
+        if cap is None or cap.changed_since_last:
+            return cap, cap_err
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return cap, None
+
+        try:
+            async with asyncio.timeout(remaining):
+                await asyncio.sleep(0.5)
+                cap2, _ = await self._capture_optional(ssap)
+        except TimeoutError:
+            return cap, None
+        return (cap2, None) if cap2 is not None else (cap, None)
+
     async def send_keys(
         self,
         keys: list[str],
         delay_ms: int = 250,
         settle_ms: int = 800,
         capture: bool = False,
+        wait_for_change: bool = False,
     ) -> KeysResult:
         """Validate, serialize, and send pointer button keys with optional capture."""
         if not (1 <= len(keys) <= 20):
@@ -465,7 +496,7 @@ class TvManager:
                 return KeysResult(keys_sent=True, count=count)
             if settle_ms > 0:
                 await asyncio.sleep(settle_ms / 1000.0)
-            cap, cap_err = await self._capture_optional(ssap)
+            cap, cap_err = await self._capture_after_ui(ssap, wait_for_change=wait_for_change)
             return KeysResult(
                 keys_sent=True,
                 count=count,
@@ -481,6 +512,7 @@ class TvManager:
         text: str,
         send_enter: bool = True,
         capture: bool = False,
+        wait_for_change: bool = False,
     ) -> TextResult:
         """Send IME text input with optional enter key and screenshot capture."""
         if not (1 <= len(text) <= 500):
@@ -498,7 +530,7 @@ class TvManager:
                 await ssap.request("ssap://com.webos.service.ime/sendEnterKey", {})
             if not capture:
                 return TextResult(text_sent=True, enter_sent=send_enter)
-            cap, cap_err = await self._capture_optional(ssap)
+            cap, cap_err = await self._capture_after_ui(ssap, wait_for_change=wait_for_change)
             return TextResult(
                 text_sent=True,
                 enter_sent=send_enter,
