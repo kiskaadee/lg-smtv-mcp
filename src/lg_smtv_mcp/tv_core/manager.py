@@ -28,6 +28,8 @@ from lg_smtv_mcp.tv_core.ssap import SsapClient, websockets_connect
 logger = logging.getLogger(__name__)
 
 type EventWaitFn = Callable[[asyncio.Event, float], Awaitable[None]]
+type SleepFn = Callable[[float], Awaitable[None]]
+type ClockFn = Callable[[], float]
 
 
 async def wait_event_or_timeout(event: asyncio.Event, timeout: float) -> None:
@@ -90,12 +92,16 @@ class TvManager:
         wake_timeout: float = 45.0,
         ui_lock_timeout: float = 25.0,
         wait_fn: EventWaitFn = wait_event_or_timeout,
+        sleep_fn: SleepFn | None = None,
+        clock_fn: ClockFn | None = None,
     ) -> None:
         self._config = config
         self._connect_fn = connect_fn
         self._capture_client = capture_client
         self._wol_fn = wol_fn
         self._wait_fn = wait_fn
+        self._sleep_fn: SleepFn = asyncio.sleep if sleep_fn is None else sleep_fn
+        self._clock_fn: ClockFn = time.monotonic if clock_fn is None else clock_fn
         self._backoff_steps = backoff_steps
         self._wake_poll_interval = wake_poll_interval
         self._wake_timeout = wake_timeout
@@ -249,7 +255,7 @@ class TvManager:
 
                 if self._wake_requested:
                     self.state = ConnectionState.WAKING
-                    await asyncio.sleep(self._wake_poll_interval)
+                    await self._sleep_fn(self._wake_poll_interval)
                     continue
 
                 self.state = ConnectionState.STANDBY_OFFLINE
@@ -431,12 +437,43 @@ class TvManager:
                 return None, str(exc)
             raise
 
+    async def _capture_after_ui(
+        self,
+        ssap: SsapClient,
+        *,
+        wait_for_change: bool = False,
+    ) -> tuple[CaptureResult | None, str | None]:
+        """Capture after a UI action, optionally retrying once if the frame is unchanged."""
+        if not wait_for_change:
+            return await self._capture_optional(ssap)
+
+        # Why: Bound attempt #1, the 500ms settle sleep, and attempt #2 to a shared 6.0s
+        # budget, falling back to the valid first capture so slow or failed retries never
+        # stall tool calls or discard an already-captured frame.
+        deadline = self._clock_fn() + 6.0
+        cap, cap_err = await self._capture_optional(ssap)
+        if cap is None or cap.changed_since_last:
+            return cap, cap_err
+
+        remaining = deadline - self._clock_fn()
+        if remaining <= 0:
+            return cap, None
+
+        try:
+            async with asyncio.timeout(remaining):
+                await self._sleep_fn(0.5)
+                cap2, _ = await self._capture_optional(ssap)
+        except TimeoutError:
+            return cap, None
+        return (cap2, None) if cap2 is not None else (cap, None)
+
     async def send_keys(
         self,
         keys: list[str],
         delay_ms: int = 250,
         settle_ms: int = 800,
         capture: bool = False,
+        wait_for_change: bool = False,
     ) -> KeysResult:
         """Validate, serialize, and send pointer button keys with optional capture."""
         if not (1 <= len(keys) <= 20):
@@ -464,8 +501,8 @@ class TvManager:
             if not capture:
                 return KeysResult(keys_sent=True, count=count)
             if settle_ms > 0:
-                await asyncio.sleep(settle_ms / 1000.0)
-            cap, cap_err = await self._capture_optional(ssap)
+                await self._sleep_fn(settle_ms / 1000.0)
+            cap, cap_err = await self._capture_after_ui(ssap, wait_for_change=wait_for_change)
             return KeysResult(
                 keys_sent=True,
                 count=count,
@@ -481,6 +518,7 @@ class TvManager:
         text: str,
         send_enter: bool = True,
         capture: bool = False,
+        wait_for_change: bool = False,
     ) -> TextResult:
         """Send IME text input with optional enter key and screenshot capture."""
         if not (1 <= len(text) <= 500):
@@ -498,7 +536,7 @@ class TvManager:
                 await ssap.request("ssap://com.webos.service.ime/sendEnterKey", {})
             if not capture:
                 return TextResult(text_sent=True, enter_sent=send_enter)
-            cap, cap_err = await self._capture_optional(ssap)
+            cap, cap_err = await self._capture_after_ui(ssap, wait_for_change=wait_for_change)
             return TextResult(
                 text_sent=True,
                 enter_sent=send_enter,
